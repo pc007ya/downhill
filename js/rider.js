@@ -122,11 +122,11 @@ export function buildRider(riderCfg, jerseyCfg) {
 
   // Sculpted Pelvis / MTB Trail Shorts Hip
   const pelvis = new THREE.Mesh(
-    new THREE.CapsuleGeometry(riderCfg.hipWidth * 0.45, 0.09, 6, 12),
+    new THREE.CapsuleGeometry(riderCfg.hipWidth * 0.35, 0.08, 6, 12),
     shortsMat
   );
   pelvis.rotation.z = Math.PI / 2;
-  pelvis.scale.set(1, 1, 0.78);
+  pelvis.scale.set(0.92, 0.88, 0.72);
   pelvis.castShadow = true;
   root.add(pelvis);
 
@@ -409,10 +409,20 @@ export function buildRider(riderCfg, jerseyCfg) {
     }
   }
 
+  function setFirstPersonMode(isFP) {
+    headGroup.visible = !isFP;
+    torsoGroup.visible = !isFP;
+    for (const arm of arms) {
+      arm.upper.visible = !isFP;
+      arm.elbowPad.visible = !isFP;
+    }
+  }
+
   return {
     root,
     headGroup,
     torsoGroup,
     updatePose,
+    setFirstPersonMode,
   };
 }

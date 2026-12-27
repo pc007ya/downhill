@@ -429,7 +429,7 @@ function returnToGarage() {
   hudOverlay.classList.remove('active');
   garageOverlay.classList.add('active');
   container.classList.remove('riding');
-  if (riderParts) riderParts.headGroup.visible = true;
+  if (riderParts) riderParts.setFirstPersonMode(false);
 }
 
 // Start camera segmented buttons
@@ -730,9 +730,9 @@ function animate(now) {
       steerAngle: state.steerAngle,
     });
 
-    // Hide rider head/helmet only during 1st-person view so it never blocks the camera
+    // Hide head, torso & upper arms in 1st-person view so only forearms, gloves & cockpit show with zero clipping
     const isFirstPerson = state.mode === 'riding' && state.cameraMode === 'first';
-    riderParts.headGroup.visible = !isFirstPerson;
+    riderParts.setFirstPersonMode(isFirstPerson);
   }
 
   // --- CAMERA UPDATE ---
