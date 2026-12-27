@@ -7,6 +7,10 @@ import {
   getTrailCenterX,
   getTrailSlopeX,
   getTerrainHeight,
+  getZoneAtZ,
+  setRouteMode,
+  getRouteMode,
+  ZONE_INFO,
   TRAIL_HALF_WIDTH,
 } from './terrain.js';
 import { JungleAudioEngine } from './audio.js';
@@ -449,6 +453,18 @@ document.querySelectorAll('.camera-switcher .hud-btn').forEach((btn) => {
   btn.addEventListener('click', () => setCameraMode(btn.dataset.cam));
 });
 
+function selectRouteMode(mode) {
+  setRouteMode(mode);
+  document.querySelectorAll('.route-switcher .hud-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.route === mode);
+  });
+  terrainManager.rebuildAhead(state.z);
+}
+
+document.querySelectorAll('.route-switcher .hud-btn').forEach((btn) => {
+  btn.addEventListener('click', () => selectRouteMode(btn.dataset.route));
+});
+
 document.getElementById('autopilot-btn').addEventListener('click', () => {
   setAutopilot(!state.autopilot);
 });
@@ -501,6 +517,12 @@ window.addEventListener('keydown', (e) => {
     keys.jump = true;
   } else if (e.code === 'KeyC' || e.code === 'KeyV') {
     if (state.mode === 'riding') cycleCameraMode();
+  } else if (e.code === 'KeyR') {
+    if (state.mode === 'riding') {
+      const order = ['mix', 'dirt', 'wood', 'rock'];
+      const next = order[(order.indexOf(getRouteMode()) + 1) % order.length];
+      selectRouteMode(next);
+    }
   } else if (e.code === 'KeyM') {
     if (state.mode === 'riding') setAutopilot(!state.autopilot);
   } else if (e.code === 'KeyT') {
@@ -561,6 +583,9 @@ const targetCamLook = new THREE.Vector3();
 const hudSpeedEl = document.getElementById('hud-speed');
 const hudDistEl = document.getElementById('hud-distance');
 const hudDropEl = document.getElementById('hud-drop');
+const hudZoneIconEl = document.getElementById('hud-zone-icon');
+const hudZoneLabelEl = document.getElementById('hud-zone-label');
+let lastZoneId = '';
 
 let lastTime = performance.now();
 
@@ -571,13 +596,24 @@ function animate(now) {
   state.time += dt;
 
   const bikeCfg = BIKES[state.bikeIdx];
+  const currentZone = getZoneAtZ(state.z);
 
   if (state.mode === 'riding') {
+    // Update active route zone badge when crossing into a new section
+    if (currentZone !== lastZoneId) {
+      lastZoneId = currentZone;
+      const zInfo = ZONE_INFO[currentZone] || ZONE_INFO.dirt;
+      hudZoneIconEl.textContent = zInfo.icon;
+      hudZoneLabelEl.textContent = zInfo.name;
+      dustMat.color.set(currentZone === 'rock' ? 0x94a3b8 : 0x9b6e44);
+    }
+
     // --- SPEED & GRAVITY DOWNHILL PHYSICS ---
     const slopeAhead = getTerrainHeight(state.x, state.z - 2.0) - getTerrainHeight(state.x, state.z + 1.0);
     const gravityBoost = Math.max(0, -slopeAhead) * 4.5;
+    const zoneSpeedBonus = currentZone === 'wood' ? 1.8 : currentZone === 'rock' ? -1.2 : 0.4;
 
-    let targetSpeed = bikeCfg.baseCruiseSpeed + gravityBoost;
+    let targetSpeed = bikeCfg.baseCruiseSpeed + gravityBoost + zoneSpeedBonus;
     if (keys.up) targetSpeed = bikeCfg.maxSpeed;
     else if (keys.down) targetSpeed = 8.5;
 
@@ -596,10 +632,11 @@ function animate(now) {
 
     let steerInput = 0;
     if (state.autopilot) {
-      // Smoothly carve playful S-lines inside the singletrack
-      const desiredOffset = Math.sin(state.z * 0.045) * 0.95;
+      // Keep tighter center line on elevated wooden boardwalk, carve wider on dirt/rock
+      const carveAmp = currentZone === 'wood' ? 0.35 : 0.95;
+      const desiredOffset = Math.sin(state.z * 0.045) * carveAmp;
       const err = desiredOffset - state.lateralOffset;
-      steerInput = THREE.MathUtils.clamp(err * 1.15, -1, 1);
+      steerInput = THREE.MathUtils.clamp(err * 1.25, -1, 1);
     } else {
       if (keys.left) steerInput -= 1;
       if (keys.right) steerInput += 1;
@@ -609,8 +646,8 @@ function animate(now) {
     state.lateralVel = THREE.MathUtils.lerp(state.lateralVel, steerInput * maxLatSpeed, 1 - Math.exp(-7.5 * dt));
     state.lateralOffset += state.lateralVel * dt;
 
-    // Soft berm guardrail so rider stays on the lush trail corridor
-    const maxOffset = TRAIL_HALF_WIDTH + 0.35;
+    // Soft guardrail (keeps bike cleanly on boardwalk deck if in wood zone)
+    const maxOffset = currentZone === 'wood' ? 1.42 : TRAIL_HALF_WIDTH + 0.35;
     if (Math.abs(state.lateralOffset) > maxOffset) {
       state.lateralOffset = Math.sign(state.lateralOffset) * maxOffset;
       state.lateralVel *= -0.25;
@@ -641,19 +678,20 @@ function animate(now) {
         }
       }
     } else {
-      // Launch slightly if cresting a steep roller at very high speed
+      // Natural airtime launch off sculpted dirt tabletop jumps & steep rock drops!
       const heightDiff = state.y - groundY;
-      if (heightDiff > 0.32 && state.speed > 23) {
+      if (heightDiff > 0.24 && state.speed > 18) {
         state.grounded = false;
-        state.vy = 1.2;
+        state.vy = currentZone === 'dirt' ? 2.4 : 1.0;
       } else {
         state.y = groundY;
       }
     }
 
-    // Spring-damper suspension compression
+    // Zone-specific suspension vibration (chunky rock garden chatter vs smooth wood vs dirt)
+    const chatterMult = currentZone === 'rock' ? 2.3 : currentZone === 'wood' ? 0.45 : 1.0;
     const microShake = state.grounded
-      ? (Math.sin(state.z * 3.1) * 0.015 + Math.cos(state.z * 7.3) * 0.008) * (state.speed / 22)
+      ? (Math.sin(state.z * 3.1) * 0.015 + Math.cos(state.z * 7.3) * 0.008) * (state.speed / 22) * chatterMult
       : 0;
     const springK = 85;
     const damp = 12;
@@ -684,8 +722,8 @@ function animate(now) {
     // Stream infinite jungle chunks ahead
     terrainManager.update(state.z);
 
-    // Spawn dirt kick-up particles behind rear wheel
-    if (state.grounded && state.speed > 10 && Math.random() < 0.65) {
+    // Spawn dirt/gravel kick-up particles behind rear wheel (none on clean wooden boardwalk)
+    if (state.grounded && currentZone !== 'wood' && state.speed > 10 && Math.random() < 0.65) {
       const rearWorldX = state.x + Math.sin(state.yaw) * 0.65;
       const rearWorldZ = state.z + Math.cos(state.yaw) * 0.65;
       spawnDirtParticle(rearWorldX, state.y, rearWorldZ, state.speed);
@@ -860,6 +898,7 @@ function animate(now) {
     speed: state.speed,
     grounded: state.grounded,
     riding: state.mode === 'riding',
+    zone: currentZone,
   });
 
   renderer.render(scene, camera);

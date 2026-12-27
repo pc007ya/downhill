@@ -13,6 +13,7 @@ export class JungleAudioEngine {
     this.windGain = null;
     this.birdTimer = 0;
     this.hubTimer = 0;
+    this.plankTimer = 0;
   }
 
   init() {
@@ -78,16 +79,27 @@ export class JungleAudioEngine {
     }
   }
 
-  update(dt, { speed, grounded, riding }) {
+  update(dt, { speed, grounded, riding, zone = 'dirt' }) {
     if (!this.initialized || !this.enabled || !this.ctx) return;
 
     const now = this.ctx.currentTime;
     const normSpeed = Math.min(1, speed / 30);
 
-    // Tire dirt noise scales smoothly with speed (mutes when airborne!)
-    const targetTire = riding && grounded ? 0.02 + normSpeed * 0.14 : 0.0;
+    // Tire noise adapts to terrain surface (dirt vs wood vs rock)
+    const surfGain = zone === 'wood' ? 0.05 : zone === 'rock' ? 0.16 : 0.14;
+    const surfFreq = zone === 'wood' ? 240 : zone === 'rock' ? 880 : 420;
+    const targetTire = riding && grounded ? 0.02 + normSpeed * surfGain : 0.0;
     this.tireGain.gain.setTargetAtTime(targetTire, now, 0.06);
-    this.tireFilter.frequency.setTargetAtTime(320 + normSpeed * 680, now, 0.08);
+    this.tireFilter.frequency.setTargetAtTime(surfFreq + normSpeed * 560, now, 0.08);
+
+    // Rhythmic hollow wooden plank clack when riding on North-Shore boardwalk!
+    if (riding && grounded && zone === 'wood' && speed > 5) {
+      this.plankTimer -= dt;
+      if (this.plankTimer <= 0) {
+        this.plankTimer = Math.max(0.055, 1.15 / Math.max(6, speed));
+        this.playWoodPlankTick();
+      }
+    }
 
     // Wind rush increases at high speed
     this.windGain.gain.setTargetAtTime(0.06 + (riding ? normSpeed * 0.12 : 0), now, 0.1);
@@ -144,6 +156,22 @@ export class JungleAudioEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.015);
+  }
+
+  playWoodPlankTick() {
+    if (!this.ctx || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165 + Math.random() * 35, now);
+    osc.frequency.exponentialRampToValueAtTime(92, now + 0.04);
+    gain.gain.setValueAtTime(0.085, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.05);
   }
 
   playLandingThump(intensity = 0.6) {

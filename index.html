@@ -113,9 +113,15 @@
           </div>
         </div>
       </div>
-      <div class="rider-pill" id="hud-rider-pill">
-        <span class="pill-dot" id="hud-jersey-dot"></span>
-        <span id="hud-setup-label">男車手 · Apex Trail 140</span>
+      <div class="hud-pills-row">
+        <div class="rider-pill" id="hud-rider-pill">
+          <span class="pill-dot" id="hud-jersey-dot"></span>
+          <span id="hud-setup-label">男車手 · Apex Trail 140</span>
+        </div>
+        <div class="zone-pill" id="hud-zone-pill">
+          <span id="hud-zone-icon">⛰️</span>
+          <span id="hud-zone-label">土坡飛躍段</span>
+        </div>
       </div>
     </div>
 
@@ -133,6 +139,21 @@
         <button type="button" class="hud-btn" data-cam="cinema" id="cam-btn-cinema" title="電影跟拍視角 (快捷鍵 C)">
           <span class="btn-icon">🎬</span>
           <span>電影跟拍</span>
+        </button>
+      </div>
+
+      <div class="control-group route-switcher" role="group" aria-label="路線切換">
+        <button type="button" class="hud-btn active" data-route="mix" title="自動循環土坡、木棧道與岩石 (快捷鍵 R)">
+          <span>🔀 綜合</span>
+        </button>
+        <button type="button" class="hud-btn" data-route="dirt" title="土坡飛躍路線">
+          <span>⛰️ 土坡</span>
+        </button>
+        <button type="button" class="hud-btn" data-route="wood" title="叢林木棧道路線">
+          <span>🪵 木棧道</span>
+        </button>
+        <button type="button" class="hud-btn" data-route="rock" title="岩石花園路線">
+          <span>🪨 岩石</span>
         </button>
       </div>
 
@@ -158,6 +179,7 @@
     <div class="hud-bottom">
       <div class="key-hints">
         <span><kbd>C</kbd> 切換鏡頭</span>
+        <span><kbd>R</kbd> 切換路線</span>
         <span><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> 轉向</span>
         <span><kbd>W</kbd> 加速踩踏</span>
         <span><kbd>S</kbd> 煞車</span>
