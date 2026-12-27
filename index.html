@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Jungle Downhill — 無限叢林登山車下坡</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23064e3b'/%3E%3Cpath d='M10 46 26 20l10 14 7-9 11 21H10z' fill='%2334d399'/%3E%3Ccircle cx='46' cy='18' r='5' fill='%23fde047'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Outfit:wght@500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Fullscreen 3D Canvas Container -->
+  <div id="canvas-container"></div>
+
+  <!-- Speed Vignette / Motion Overlay -->
+  <div id="speed-vignette"></div>
+
+  <!-- START / GARAGE CUSTOMIZATION OVERLAY -->
+  <div id="garage-overlay" class="overlay active">
+    <div class="garage-header">
+      <div class="brand-badge">
+        <span class="pulse-dot"></span>
+        <span>INFINITE JUNGLE MTB</span>
+      </div>
+      <h1>叢林無限下坡</h1>
+      <p class="subtitle">選擇你的車手、車衣與登山車，投入無盡的熱帶雨林林道</p>
+      <div class="drag-hint">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2a10 10 0 1 0 10 10" stroke-linecap="round"/>
+          <path d="M12 2v4m0 0-2-2m2 2 2-2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>拖曳畫面可 360° 旋轉檢視車手與車輛</span>
+      </div>
+    </div>
+
+    <aside class="garage-panel" aria-label="車手與車輛設定">
+      <!-- 1. Rider Gender -->
+      <section class="config-section">
+        <div class="section-title">
+          <span class="step-num">01</span>
+          <h2>選擇車手</h2>
+          <span class="count-tag">2 款</span>
+        </div>
+        <div class="gender-grid" id="gender-options"></div>
+      </section>
+
+      <!-- 2. Cycling Jerseys (6 styles) -->
+      <section class="config-section">
+        <div class="section-title">
+          <span class="step-num">02</span>
+          <h2>車衣款式</h2>
+          <span class="count-tag">6 款</span>
+        </div>
+        <div class="jersey-grid" id="jersey-options"></div>
+      </section>
+
+      <!-- 3. Mountain Bikes (3 styles) -->
+      <section class="config-section">
+        <div class="section-title">
+          <span class="step-num">03</span>
+          <h2>登山車款</h2>
+          <span class="count-tag">3 款</span>
+        </div>
+        <div class="bike-list" id="bike-options"></div>
+      </section>
+
+      <!-- 4. Starting Camera & Ride Action -->
+      <section class="config-footer">
+        <div class="start-cam-row">
+          <span class="label">起始視角</span>
+          <div class="segmented-control" id="start-camera-options">
+            <button type="button" class="seg-btn active" data-cam="third">第三人稱</button>
+            <button type="button" class="seg-btn" data-cam="first">第一人稱</button>
+          </div>
+        </div>
+        <button type="button" id="start-ride-btn" class="primary-cta">
+          <span>開始無限下坡</span>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5">
+            <path d="M5 12h14m-6-6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </section>
+    </aside>
+  </div>
+
+  <!-- RIDING HUD OVERLAY -->
+  <div id="hud-overlay" class="overlay">
+    <!-- Top Left: Speed & Telemetry -->
+    <div class="hud-top-left">
+      <div class="telemetry-card">
+        <div class="speed-display">
+          <span id="hud-speed" class="speed-value">0</span>
+          <span class="speed-unit">KM/H</span>
+        </div>
+        <div class="telemetry-divider"></div>
+        <div class="telemetry-stats">
+          <div class="stat-item">
+            <span class="stat-label">距離</span>
+            <span id="hud-distance" class="stat-val">0.00 km</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">下降高度</span>
+            <span id="hud-drop" class="stat-val">-0 m</span>
+          </div>
+        </div>
+      </div>
+      <div class="rider-pill" id="hud-rider-pill">
+        <span class="pill-dot" id="hud-jersey-dot"></span>
+        <span id="hud-setup-label">男車手 · Apex Trail 140</span>
+      </div>
+    </div>
+
+    <!-- Top Right: Camera, Autopilot, Atmosphere, Audio, Garage -->
+    <div class="hud-top-right">
+      <div class="control-group camera-switcher" role="group" aria-label="鏡頭切換">
+        <button type="button" class="hud-btn active" data-cam="third" id="cam-btn-third" title="第三人稱視角 (快捷鍵 C)">
+          <span class="btn-icon">🎥</span>
+          <span>第三人稱</span>
+        </button>
+        <button type="button" class="hud-btn" data-cam="first" id="cam-btn-first" title="第一人稱車手視角 (快捷鍵 C)">
+          <span class="btn-icon">🥽</span>
+          <span>第一人稱</span>
+        </button>
+        <button type="button" class="hud-btn" data-cam="cinema" id="cam-btn-cinema" title="電影跟拍視角 (快捷鍵 C)">
+          <span class="btn-icon">🎬</span>
+          <span>電影跟拍</span>
+        </button>
+      </div>
+
+      <div class="control-group action-bar">
+        <button type="button" class="hud-btn active" id="autopilot-btn" title="自動巡航 / 手動控制 (快捷鍵 M)">
+          <span class="btn-icon">🌿</span>
+          <span id="autopilot-label">自動巡航</span>
+        </button>
+        <button type="button" class="hud-btn" id="atmosphere-btn" title="切換叢林時段氛圍 (快捷鍵 T)">
+          <span class="btn-icon" id="atmo-icon">🌤️</span>
+          <span id="atmo-label">晨霧叢林</span>
+        </button>
+        <button type="button" class="hud-btn icon-only" id="audio-btn" title="開關叢林與車輪音效 (快捷鍵 U)">
+          <span id="audio-icon">🔊</span>
+        </button>
+        <button type="button" class="hud-btn garage-return-btn" id="garage-btn" title="返回更換車手/車衣/自行車 (ESC)">
+          <span>⚙️ 換裝備</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bottom Center: Subtle Key Hints & Touch Controls -->
+    <div class="hud-bottom">
+      <div class="key-hints">
+        <span><kbd>C</kbd> 切換鏡頭</span>
+        <span><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> 轉向</span>
+        <span><kbd>W</kbd> 加速踩踏</span>
+        <span><kbd>S</kbd> 煞車</span>
+        <span><kbd>Space</kbd> 跳躍</span>
+        <span><kbd>M</kbd> 自動/手動</span>
+        <span><kbd>T</kbd> 時段氛圍</span>
+      </div>
+      <div class="mobile-controls">
+        <button type="button" class="touch-btn" id="touch-left">◀</button>
+        <button type="button" class="touch-btn" id="touch-jump">跳躍</button>
+        <button type="button" class="touch-btn" id="touch-right">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
