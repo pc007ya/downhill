@@ -75,6 +75,39 @@ container.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.08, 260);
 
+// Procedural Jungle-Sky Environment Map (IBL) for realistic metallic bike, gold fork & goggle reflections!
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const envGeo = new THREE.SphereGeometry(20, 24, 16);
+  const envMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vDir;
+      void main() {
+        vec3 sky = mix(vec3(0.55, 0.82, 0.72), vec3(0.98, 0.96, 0.84), smoothstep(0.1, 0.85, vDir.y));
+        vec3 ground = vec3(0.14, 0.28, 0.16);
+        vec3 col = mix(ground, sky, smoothstep(-0.12, 0.22, vDir.y));
+        float sun = pow(max(dot(vDir, normalize(vec3(0.45, 0.72, 0.35))), 0.0), 18.0);
+        col += vec3(1.0, 0.95, 0.8) * sun * 1.4;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  envScene.add(new THREE.Mesh(envGeo, envMat));
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  envGeo.dispose();
+  envMat.dispose();
+  pmrem.dispose();
+}
+
 // Sky Backdrop Sphere (smooth vertical gradient)
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
