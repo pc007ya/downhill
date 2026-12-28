@@ -49,6 +49,9 @@ const state = {
   steerAngle: 0,
   crankAngle: 0,
   wheelAngle: 0,
+  rearWheelAngle: 0,
+  brakeLeft: 0,
+  brakeRight: 0,
   bumpOffset: 0,
   bumpVel: 0,
   grounded: true,
@@ -62,6 +65,8 @@ const keys = {
   right: false,
   up: false,
   down: false,
+  brakeLeft: false,
+  brakeRight: false,
   jump: false,
 };
 
@@ -269,7 +274,7 @@ function rebuildRiderAndBike() {
     time: state.time,
     speed: state.speed,
     steerAngle: state.steerAngle,
-    mode: state.mode, grounded: state.grounded, pedaling: keys.up,
+    mode: state.mode, grounded: state.grounded, pedaling: keys.up, brakeLeft:state.brakeLeft, brakeRight:state.brakeRight,
   });
 
   updateHudRiderInfo();
@@ -447,7 +452,7 @@ function startRide() {
 
 function returnToGarage() {
   state.mode = 'garage';
-  state.speed = 0;
+  state.speed = 0; state.brakeLeft=state.brakeRight=0;
   hudOverlay.classList.remove('active');
   garageOverlay.classList.add('active');
   container.classList.remove('riding');
@@ -528,7 +533,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)clearKeys()
 
 // Keyboard Controls
 window.addEventListener('keydown', (e) => {
-  const rideKeys=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyA','KeyD','KeyW','KeyS'];
+  const rideKeys=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyA','KeyD','KeyW','KeyS','KeyQ','KeyE'];
   if(state.mode==='riding'&&rideKeys.includes(e.code))e.preventDefault();
   if(e.repeat && !rideKeys.includes(e.code))return;
   if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
@@ -541,6 +546,10 @@ window.addEventListener('keydown', (e) => {
     keys.up = true;
   } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
     keys.down = true;
+  } else if(e.code==='KeyQ'){
+    keys.brakeLeft=true;
+  } else if(e.code==='KeyE'){
+    keys.brakeRight=true;
   } else if (e.code === 'Space') {
     keys.jump = true;
   } else if (e.code === 'KeyC' || e.code === 'KeyV') {
@@ -570,6 +579,8 @@ window.addEventListener('keyup', (e) => {
   else if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
   else if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
   else if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.down = false;
+  else if(e.code==='KeyQ') keys.brakeLeft=false;
+  else if(e.code==='KeyE') keys.brakeRight=false;
   else if (e.code === 'Space') keys.jump = false;
 });
 
@@ -656,12 +667,15 @@ function animate(now) {
     const gravityBoost = Math.max(0, -slopeAhead) * 4.5;
     const zoneSpeedBonus = currentZone === 'wood' ? 1.8 : currentZone === 'rock' ? -1.2 : 0.4;
 
+    state.brakeLeft=THREE.MathUtils.lerp(state.brakeLeft,(keys.down||keys.brakeLeft)?1:0,1-Math.exp(-15*dt));
+    state.brakeRight=THREE.MathUtils.lerp(state.brakeRight,(keys.down||keys.brakeRight)?1:0,1-Math.exp(-15*dt));
+    const braking=state.brakeLeft+state.brakeRight;
     let targetSpeed = bikeCfg.baseCruiseSpeed + gravityBoost + zoneSpeedBonus;
     if (keys.up) targetSpeed = bikeCfg.maxSpeed;
-    else if (keys.down) targetSpeed = 8.5;
+    if (braking>0.05) targetSpeed = THREE.MathUtils.lerp(targetSpeed,8.5,Math.min(1,braking/1.4));
 
     // Smooth acceleration / braking
-    const accelRate = keys.down ? 5.5 : keys.up ? 3.2 : 1.6;
+    const accelRate = braking>0.05 ? 5.5 : keys.up ? 3.2 : 1.6;
     state.speed = THREE.MathUtils.lerp(state.speed, targetSpeed, 1 - Math.exp(-accelRate * dt));
 
     // Advance forward along -Z
@@ -762,7 +776,8 @@ function animate(now) {
     state.steerAngle = THREE.MathUtils.lerp(state.steerAngle, -steerInput * 0.28, 1 - Math.exp(-12 * dt));
 
     // Wheel & Crank Rotation
-    state.wheelAngle = (state.wheelAngle - (state.speed / bikeCfg.wheelRadius) * dt) % (2*Math.PI);
+    state.wheelAngle = (state.wheelAngle - (state.speed / (bikeCfg.frontWheelRadius??bikeCfg.wheelRadius)) * dt) % (2*Math.PI);
+    state.rearWheelAngle = (state.rearWheelAngle - (state.speed / (bikeCfg.rearWheelRadius??bikeCfg.wheelRadius)) * dt) % (2*Math.PI);
     if (keys.up || state.speed < 7) {
       state.crankAngle=(state.crankAngle+(keys.up?9.5:5.2)*dt)%(2*Math.PI);
     } else {
@@ -813,7 +828,7 @@ function animate(now) {
     bikeParts.chassis.position.y = 0;
     bikeParts.steeringGroup.rotation.y = state.steerAngle;
     bikeParts.frontWheel.rotation.x = state.wheelAngle;
-    bikeParts.rearWheel.rotation.x = state.wheelAngle;
+    bikeParts.rearWheel.rotation.x = state.rearWheelAngle;
     bikeParts.crankGroup.rotation.x = -state.crankAngle;
     if(bikeParts.updatePedals)bikeParts.updatePedals();
     else if(!bikeParts.levelsPedals){
@@ -821,6 +836,7 @@ function animate(now) {
       bikeParts.rightPedal.rotation.x=state.crankAngle;
     }
     bikeParts.updateSuspension?.(state.bumpOffset);
+    bikeParts.setBrakeInput?.(state.brakeLeft,state.brakeRight);
 
     riderParts.updatePose(bikeParts, {
       crankAngle: state.crankAngle,
@@ -829,7 +845,7 @@ function animate(now) {
       time: state.time,
       speed: state.speed,
       steerAngle: state.steerAngle,
-      mode: state.mode, grounded: state.grounded, pedaling: keys.up,
+      mode: state.mode, grounded: state.grounded, pedaling: keys.up, brakeLeft:state.brakeLeft, brakeRight:state.brakeRight,
     });
 
     // Hide head, torso & upper arms in 1st-person view so only forearms, gloves & cockpit show with zero clipping

@@ -1,4 +1,5 @@
 import {NEW_MTB_BIKES} from './mtb-config.js';
+import {NEW_EMTB_BIKES} from './emtb-config.js';
 // Configuration for Riders (2), Jerseys (6), Bikes (3), and Jungle Atmospheres (4)
 
 export const RIDERS = [
@@ -163,6 +164,7 @@ export const BIKES = [
     stats: { suspension: 64, speed: 92, handling: 96 },
   },
   ...NEW_MTB_BIKES,
+  ...NEW_EMTB_BIKES,
 ];
 
 export const ATMOSPHERES = [

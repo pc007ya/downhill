@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {buildMTB} from './mtb-bike.js';
+import {buildEMTB} from './emtb-bike.js';
+import {attachHandContacts} from './mtb-hand-contacts.js';
 
 function createTube(p1, p2, rTop, rBot, material, radialSegments = 12) {
   const v1 = new THREE.Vector3(...p1);
@@ -166,7 +168,8 @@ function createWheel(radius, tireWidth, rimColor, isRear = false) {
  * Forward = -Z, Up = +Y, Right = +X.
  */
 export function buildBike(bikeCfg) {
-  if(bikeCfg.geometry === "mtb-r1") return buildMTB(bikeCfg);
+  if(bikeCfg.geometry === "emtb-r02") return buildEMTB(bikeCfg);
+  if(bikeCfg.geometry === "mtb-r1") return attachHandContacts(buildMTB(bikeCfg));
   const root = new THREE.Group();
   const r = bikeCfg.wheelRadius;
   const isDH = bikeCfg.type === 'downhill';
@@ -451,7 +454,7 @@ export function buildBike(bikeCfg) {
     headTop[2] + rightBarEnd[2]
   );
 
-  return {
+  return attachHandContacts({
     root,
     chassis,
     steeringGroup,
@@ -465,5 +468,5 @@ export function buildBike(bikeCfg) {
     saddlePos: new THREE.Vector3(0, saddleY + 0.04, saddleZ + 0.02),
     bbPos: new THREE.Vector3(...bbPos),
     crankLen,
-  };
+  });
 }
