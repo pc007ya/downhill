@@ -233,7 +233,21 @@ scene.add(actorRoot);
 let bikeParts = null;
 let riderParts = null;
 
+function disposeActor(part) {
+  if (!part) return;
+  if (typeof part.dispose === 'function') { part.dispose(); return; }
+  const geometries = new Set(), materials = new Set();
+  part.root.traverse(obj => {
+    if (obj.isInstancedMesh) obj.dispose();
+    if (obj.geometry) geometries.add(obj.geometry);
+    if (obj.material) for (const m of Array.isArray(obj.material)?obj.material:[obj.material]) materials.add(m);
+  });
+  geometries.forEach(g=>g.dispose());
+  materials.forEach(m=>m.dispose()); // shared cached fabric and jersey textures are retained
+}
 function rebuildRiderAndBike() {
+  disposeActor(bikeParts);
+  disposeActor(riderParts);
   while (actorRoot.children.length > 0) {
     actorRoot.remove(actorRoot.children[0]);
   }
@@ -255,6 +269,7 @@ function rebuildRiderAndBike() {
     time: state.time,
     speed: state.speed,
     steerAngle: state.steerAngle,
+    mode: state.mode, grounded: state.grounded, pedaling: keys.up,
   });
 
   updateHudRiderInfo();
@@ -306,6 +321,9 @@ const hudOverlay = document.getElementById('hud-overlay');
 const speedVignette = document.getElementById('speed-vignette');
 
 function renderGarageUI() {
+  document.getElementById('rider-count').textContent = RIDERS.length + ' 款';
+  document.getElementById('jersey-count').textContent = JERSEYS.length + ' 款';
+  document.getElementById('bike-count').textContent = BIKES.length + ' 款';
   // 1. Riders (Male / Female)
   const genderEl = document.getElementById('gender-options');
   genderEl.innerHTML = '';
@@ -485,6 +503,7 @@ function bindTouchHold(id, keyName) {
   const el = document.getElementById(id);
   const onStart = (e) => {
     e.preventDefault();
+    el.setPointerCapture?.(e.pointerId);
     keys[keyName] = true;
     if (keyName === 'left' || keyName === 'right') setAutopilot(false);
   };
@@ -496,13 +515,22 @@ function bindTouchHold(id, keyName) {
   el.addEventListener('pointerup', onEnd);
   el.addEventListener('pointerleave', onEnd);
   el.addEventListener('pointercancel', onEnd);
+  el.addEventListener('lostpointercapture', onEnd);
 }
 bindTouchHold('touch-left', 'left');
 bindTouchHold('touch-right', 'right');
 bindTouchHold('touch-jump', 'jump');
+bindTouchHold('touch-brake', 'down');
+bindTouchHold('touch-pedal', 'up');
+const clearKeys=()=>Object.keys(keys).forEach(k=>keys[k]=false);
+window.addEventListener('blur',clearKeys);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearKeys()});
 
 // Keyboard Controls
 window.addEventListener('keydown', (e) => {
+  const rideKeys=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyA','KeyD','KeyW','KeyS'];
+  if(state.mode==='riding'&&rideKeys.includes(e.code))e.preventDefault();
+  if(e.repeat && !rideKeys.includes(e.code))return;
   if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
     keys.left = true;
     if (state.mode === 'riding' && state.autopilot) setAutopilot(false);
@@ -588,10 +616,25 @@ const hudZoneLabelEl = document.getElementById('hud-zone-label');
 let lastZoneId = '';
 
 let lastTime = performance.now();
+const qaEnabled=new URLSearchParams(location.search).get('qa')==='1';
+const qaFrame=new Float64Array(8192),qaRender=new Float64Array(8192);
+let qaCount=0;
+if(qaEnabled)window.__downhillQA={
+  reset(){qaCount=0},
+  sample(){return {callbacks:Array.from(qaFrame.subarray(0,Math.min(qaCount,8192))),
+    renders:Array.from(qaRender.subarray(0,Math.min(qaCount,8192))),state:{...state},renderer:{
+      calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,
+      textures:renderer.info.memory.textures}, chunks:terrainManager.chunks.size,
+      batches:[...terrainManager.chunks.values()].map(g=>g.userData.batchStats??null),
+      webgl2:renderer.capabilities.isWebGL2}},
+};
+const focus=new THREE.Vector3(), rightVec=new THREE.Vector3(), localEye=new THREE.Vector3(),
+  localLook=new THREE.Vector3(), worldEye=new THREE.Vector3(), worldLook=new THREE.Vector3();
+let hudLast=0, previousJump=false;
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
   lastTime = now;
   state.time += dt;
 
@@ -624,7 +667,7 @@ function animate(now) {
     // Advance forward along -Z
     const dz = state.speed * dt;
     state.z -= dz;
-    state.distance += dz;
+    const prevX=state.x;
 
     // --- STEERING (Autopilot Flow Line OR Manual) ---
     const trailCenter = getTrailCenterX(state.z);
@@ -654,13 +697,14 @@ function animate(now) {
     }
 
     state.x = trailCenter + state.lateralOffset;
+    state.distance += Math.hypot(dz,state.x-prevX);
 
     // --- VERTICAL TERRAIN FOLLOWING & JUMPING ---
     const groundY = getTerrainHeight(state.x, state.z);
     const wasGrounded = state.grounded;
 
-    if (state.grounded && keys.jump) {
-      state.vy = 5.4 + (bikeCfg.type === 'xc' ? 0.6 : 0);
+    if (state.grounded && keys.jump && !previousJump) {
+      state.vy = 5.4 + (bikeCfg.type === 'hardtail' ? 0.6 : 0);
       state.grounded = false;
     }
 
@@ -688,6 +732,7 @@ function animate(now) {
       }
     }
 
+    previousJump=keys.jump;
     // Zone-specific suspension vibration (chunky rock garden chatter vs smooth wood vs dirt)
     const chatterMult = currentZone === 'rock' ? 2.3 : currentZone === 'wood' ? 0.45 : 1.0;
     const microShake = state.grounded
@@ -700,10 +745,12 @@ function animate(now) {
 
     // Compute bike orientation (Yaw along trail + lateral velocity, Pitch along slope, Roll into turns)
     const targetYaw = -Math.atan(trailSlope + state.lateralVel / Math.max(8, state.speed));
-    const frontGround = getTerrainHeight(state.x - Math.sin(targetYaw) * 0.7, state.z - Math.cos(targetYaw) * 0.7);
-    const rearGround = getTerrainHeight(state.x + Math.sin(targetYaw) * 0.7, state.z + Math.cos(targetYaw) * 0.7);
+    const frontOffset=Math.abs(bikeParts?.meta?.frontAxle?.[2]??0.61);
+    const rearOffset=Math.abs(bikeParts?.meta?.rearAxle?.[2]??0.59);
+    const frontGround = getTerrainHeight(state.x - Math.sin(targetYaw) * frontOffset, state.z - Math.cos(targetYaw) * frontOffset);
+    const rearGround = getTerrainHeight(state.x + Math.sin(targetYaw) * rearOffset, state.z + Math.cos(targetYaw) * rearOffset);
     const targetPitch = state.grounded
-      ? Math.atan2(frontGround - rearGround, 1.4)
+      ? Math.atan2(frontGround - rearGround, frontOffset+rearOffset)
       : THREE.MathUtils.clamp(state.vy * 0.045, -0.35, 0.35);
 
     const turnRate = (targetYaw - state.yaw) / Math.max(0.016, dt);
@@ -715,9 +762,14 @@ function animate(now) {
     state.steerAngle = THREE.MathUtils.lerp(state.steerAngle, -steerInput * 0.28, 1 - Math.exp(-12 * dt));
 
     // Wheel & Crank Rotation
-    state.wheelAngle -= (state.speed / bikeCfg.wheelRadius) * dt;
-    const pedalingRate = keys.up ? 9.5 : state.speed < 16 ? 5.2 : 1.4;
-    state.crankAngle += pedalingRate * dt;
+    state.wheelAngle = (state.wheelAngle - (state.speed / bikeCfg.wheelRadius) * dt) % (2*Math.PI);
+    if (keys.up || state.speed < 7) {
+      state.crankAngle=(state.crankAngle+(keys.up?9.5:5.2)*dt)%(2*Math.PI);
+    } else {
+      // Neutral attack position: pedals level, either foot leading.
+      const target=Math.PI/2 + Math.round((state.crankAngle-Math.PI/2)/Math.PI)*Math.PI;
+      state.crankAngle=THREE.MathUtils.lerp(state.crankAngle,target,1-Math.exp(-7*dt));
+    }
 
     // Stream infinite jungle chunks ahead
     terrainManager.update(state.z);
@@ -730,11 +782,14 @@ function animate(now) {
     }
 
     // Update HUD telemetry
-    const kmh = Math.round(state.speed * 2.25);
-    hudSpeedEl.textContent = kmh;
-    hudDistEl.textContent = `${(state.distance / 1000).toFixed(2)} km`;
-    const dropMeters = Math.max(0, Math.round(state.startY - state.y));
-    hudDropEl.textContent = `-${dropMeters} m`;
+    // Physics uses m/s; HUD converts to km/h and is throttled to 10 Hz.
+    if (now-hudLast>=100) {
+      hudLast=now;
+      hudSpeedEl.textContent = Math.round(state.speed * 3.6);
+      hudDistEl.textContent = `${(state.distance / 1000).toFixed(2)} km`;
+      const dropMeters = Math.max(0, Math.round(state.startY - state.y));
+      hudDropEl.textContent = `-${dropMeters} m`;
+    }
     speedVignette.style.opacity = String(THREE.MathUtils.clamp(0.2 + (state.speed - 14) * 0.025, 0.2, 0.72));
   } else {
     // --- GARAGE SHOWCASE MODE ---
@@ -753,11 +808,19 @@ function animate(now) {
   actorRoot.rotation.set(state.pitch, state.yaw, state.roll);
 
   if (bikeParts && riderParts) {
-    bikeParts.chassis.position.y = state.bumpOffset;
+    // Static frame/linkage models cannot translate the chassis independently
+    // of their rear axle; keep the rigid frame assembled and let rider absorb bumps.
+    bikeParts.chassis.position.y = 0;
     bikeParts.steeringGroup.rotation.y = state.steerAngle;
     bikeParts.frontWheel.rotation.x = state.wheelAngle;
     bikeParts.rearWheel.rotation.x = state.wheelAngle;
     bikeParts.crankGroup.rotation.x = -state.crankAngle;
+    if(bikeParts.updatePedals)bikeParts.updatePedals();
+    else if(!bikeParts.levelsPedals){
+      bikeParts.leftPedal.rotation.x=state.crankAngle;
+      bikeParts.rightPedal.rotation.x=state.crankAngle;
+    }
+    bikeParts.updateSuspension?.(state.bumpOffset);
 
     riderParts.updatePose(bikeParts, {
       crankAngle: state.crankAngle,
@@ -766,6 +829,7 @@ function animate(now) {
       time: state.time,
       speed: state.speed,
       steerAngle: state.steerAngle,
+      mode: state.mode, grounded: state.grounded, pedaling: keys.up,
     });
 
     // Hide head, torso & upper arms in 1st-person view so only forearms, gloves & cockpit show with zero clipping
@@ -775,7 +839,7 @@ function animate(now) {
 
   // --- CAMERA UPDATE ---
   if (state.mode === 'garage') {
-    const focus = new THREE.Vector3(state.x, state.y + 1.02, state.z);
+    focus.set(state.x,state.y+1.02,state.z);
     // Offset slightly left so bike sits nicely beside the right-side customization panel
     const ox = Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist;
     const oy = Math.sin(state.orbitPitch) * state.orbitDist;
@@ -783,8 +847,9 @@ function animate(now) {
     targetCamPos.set(focus.x + ox, focus.y + oy + 0.12, focus.z + oz);
 
     // Shift look target slightly right in screen space to frame rider cleanly on the left-center
-    const rightVec = new THREE.Vector3(Math.cos(state.orbitYaw), 0, -Math.sin(state.orbitYaw));
-    targetCamLook.copy(focus).addScaledVector(rightVec, 0.55);
+    rightVec.set(Math.cos(state.orbitYaw),0,-Math.sin(state.orbitYaw));
+    targetCamLook.copy(focus).addScaledVector(rightVec,window.innerWidth<=900?0:0.55);
+    if(window.innerWidth<=900) targetCamLook.y-=0.65;
 
     camPos.lerp(targetCamPos, 1 - Math.exp(-8 * dt));
     camLook.lerp(targetCamLook, 1 - Math.exp(-8 * dt));
@@ -795,14 +860,14 @@ function animate(now) {
   } else if (state.cameraMode === 'first') {
     // FIRST-PERSON CHEST/CHIN GOPRO MTB POV (shows handlebars, gloved hands, fork & front tire!)
     actorRoot.updateMatrixWorld(true);
-    const localEye = new THREE.Vector3(0, 1.38 + state.bumpOffset * 0.45, 0.06);
-    const localLook = new THREE.Vector3(
+    localEye.set(0, 1.38 + state.bumpOffset * 0.45, 0.06);
+    localLook.set(
       -state.steerAngle * 0.65,
       0.74 + state.bumpOffset * 0.2,
       -3.2
     );
-    const worldEye = localEye.applyMatrix4(actorRoot.matrixWorld);
-    const worldLook = localLook.applyMatrix4(actorRoot.matrixWorld);
+    worldEye.copy(localEye).applyMatrix4(actorRoot.matrixWorld);
+    worldLook.copy(localLook).applyMatrix4(actorRoot.matrixWorld);
 
     camera.position.copy(worldEye);
     camera.lookAt(worldLook);
@@ -902,6 +967,9 @@ function animate(now) {
   });
 
   renderer.render(scene, camera);
+  if(qaEnabled && !document.hidden && qaCount<qaFrame.length) {
+    qaFrame[qaCount]=now;qaRender[qaCount]=performance.now();qaCount++;
+  }
 }
 
 // ================= BOOTSTRAP =================

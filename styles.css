@@ -782,3 +782,19 @@ html, body {
     display: flex;
   }
 }
+
+/* R01: fit the existing control set into small screens. */
+@media (max-width: 640px) {
+  .garage-panel { max-height: min(59dvh, 620px); }
+  .garage-header { margin-bottom: 0; }
+  .garage-header .subtitle { display: none; }
+  .hud-top-left { top: 8px; left: 8px; gap: 4px; max-width: 100%; }
+  .telemetry-card { padding: 8px 10px; gap: 10px; }
+  .speed-value { font-size: 27px; min-width: 36px; }
+  .telemetry-stats { gap: 10px; }
+  .hud-top-right { top: 102px; left: 8px; right: 8px; align-items: stretch; gap: 4px; }
+  .hud-top-right .control-group { justify-content: flex-start; overflow-x: auto; max-width: 100%; }
+  .hud-top-right .hud-btn { white-space: nowrap; padding: 8px 9px; font-size: 11px; }
+  .mobile-controls { gap: 6px; }
+  .mobile-controls .touch-btn { min-width: 50px; padding: 0 9px; height: 48px; touch-action:none; }
+}

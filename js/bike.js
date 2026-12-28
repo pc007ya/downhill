@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {buildMTB} from './mtb-bike.js';
 
 function createTube(p1, p2, rTop, rBot, material, radialSegments = 12) {
   const v1 = new THREE.Vector3(...p1);
@@ -165,10 +166,11 @@ function createWheel(radius, tireWidth, rimColor, isRear = false) {
  * Forward = -Z, Up = +Y, Right = +X.
  */
 export function buildBike(bikeCfg) {
+  if(bikeCfg.geometry === "mtb-r1") return buildMTB(bikeCfg);
   const root = new THREE.Group();
   const r = bikeCfg.wheelRadius;
   const isDH = bikeCfg.type === 'downhill';
-  const isXC = bikeCfg.type === 'xc';
+  const isXC = bikeCfg.type === 'hardtail';
 
   const frontZ = isDH ? -0.68 : -0.61;
   const rearZ = 0.59;

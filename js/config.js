@@ -1,3 +1,4 @@
+import {NEW_MTB_BIKES} from './mtb-config.js';
 // Configuration for Riders (2), Jerseys (6), Bikes (3), and Jungle Atmospheres (4)
 
 export const RIDERS = [
@@ -161,6 +162,7 @@ export const BIKES = [
     suspensionSoftness: 0.65,
     stats: { suspension: 64, speed: 92, handling: 96 },
   },
+  ...NEW_MTB_BIKES,
 ];
 
 export const ATMOSPHERES = [

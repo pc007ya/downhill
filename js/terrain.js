@@ -26,6 +26,7 @@ let activeRouteMode = 'mix';
 const chunkZoneMap = new Map();
 
 export function setRouteMode(mode) {
+  if (!['mix', 'dirt', 'wood', 'rock'].includes(mode)) throw new Error('Unknown route mode');
   activeRouteMode = mode;
 }
 
@@ -65,7 +66,7 @@ export function getZoneAtZ(z) {
 export function clearFutureChunkZones(currentZ) {
   const curIdx = Math.floor(-currentZ / CHUNK_LEN);
   for (const idx of Array.from(chunkZoneMap.keys())) {
-    if (idx > curIdx + 1) {
+    if (idx > curIdx + 2) {
       chunkZoneMap.delete(idx);
     }
   }
@@ -124,7 +125,11 @@ export function getGroundHeight(x, z) {
   const localT = ((-z) - chunkIdx * CHUNK_LEN) / CHUNK_LEN; // 0..1 within chunk
 
   // Tall banked berm on curves (extra steep in 'dirt' zone!)
-  const bermGain = zone === 'dirt' ? 14.5 : 9.0;
+  // Every chunk tapers to the same boundary profile so a future route switch
+  // cannot invalidate the already streamed preceding chunk.
+  const boundaryFade = THREE.MathUtils.smoothstep(localT, 0, 0.12) *
+    (1 - THREE.MathUtils.smoothstep(localT, 0.88, 1));
+  const bermGain = 9.0 + (zone === 'dirt' ? 5.5 * boundaryFade : 0);
   const bermTilt = THREE.MathUtils.clamp(-curv * bermGain, -0.45, 0.45);
   const bermY = dx * bermTilt * THREE.MathUtils.smoothstep(absDx, 0.35, TRAIL_HALF_WIDTH + 1.4);
 
@@ -150,11 +155,12 @@ export function getGroundHeight(x, z) {
     const microBump =
       Math.sin(z * 1.35 + x * 0.9) * 0.04 +
       Math.cos(z * 0.52) * 0.05;
-    return cy + bermY + featureY + microBump;
+    const edgeFade = 1 - THREE.MathUtils.smoothstep(absDx, TRAIL_HALF_WIDTH - 0.65, TRAIL_HALF_WIDTH);
+    return cy + bermY + (featureY * boundaryFade + microBump) * edgeFade;
   }
 
   const outside = absDx - TRAIL_HALF_WIDTH;
-  const canyonScale = zone === 'rock' ? 1.95 : 1.55;
+  const canyonScale = 1.55 + (zone === 'rock' ? 0.4 * boundaryFade : 0);
   const hillRise =
     Math.pow(outside * 0.26, 1.38) * canyonScale +
     Math.sin(x * 0.19 + z * 0.11) * Math.min(2.4, outside * 0.22) +
@@ -187,7 +193,7 @@ export function getTerrainHeight(x, z) {
       } else if (!nextIsWood && localT > 0.86) {
         ramp = 1.0 - THREE.MathUtils.smoothstep(localT, 0.86, 1.0);
       }
-      const deckY = cy + 0.72 * ramp;
+      const deckY = THREE.MathUtils.lerp(groundY, cy + 0.72, ramp);
       return Math.max(groundY, deckY);
     }
   }
@@ -342,6 +348,40 @@ function createSharedAssets() {
   };
 }
 
+export function batchChunkMeshes(group) {
+  group.updateMatrixWorld(true);
+  const buckets = new Map();
+  const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  group.traverse(obj => {
+    if (!obj.isMesh || obj.isInstancedMesh || obj.userData.disposeGeo || Array.isArray(obj.material) ||
+        !obj.material || obj.material.transparent) return;
+    const key = [obj.geometry.uuid,obj.material.uuid,+obj.castShadow,+obj.receiveShadow,obj.renderOrder].join('|');
+    if (!buckets.has(key)) buckets.set(key,[]);
+    buckets.get(key).push(obj);
+  });
+  let before=0,after=0,instances=0;
+  for(const meshes of buckets.values()){
+    before+=meshes.length;
+    if(meshes.length<2){after++;continue;}
+    const m=meshes[0];
+    const inst=new THREE.InstancedMesh(m.geometry,m.material,meshes.length);
+    inst.castShadow=m.castShadow; inst.receiveShadow=m.receiveShadow;
+    inst.renderOrder=m.renderOrder;
+    const mx=new THREE.Matrix4();
+    meshes.forEach((mesh,i)=>{
+      mx.multiplyMatrices(inverse,mesh.matrixWorld); inst.setMatrixAt(i,mx);
+    });
+    inst.instanceMatrix.needsUpdate=true; inst.computeBoundingBox(); inst.computeBoundingSphere();
+    meshes.forEach(mesh=>mesh.removeFromParent());
+    group.add(inst); after++; instances+=meshes.length;
+  }
+  // Remove now-empty transform groups, which were retained only for construction.
+  const empty=[]; group.traverse(obj=>{if(obj!==group&&obj.isGroup)empty.push(obj)});
+  for(let i=empty.length-1;i>=0;i--)if(!empty[i].children.length)empty[i].removeFromParent();
+  group.userData.batchStats={before,after,instances};
+  return group.userData.batchStats;
+}
+
 export class JungleTerrainManager {
   constructor(scene) {
     this.scene = scene;
@@ -349,6 +389,7 @@ export class JungleTerrainManager {
     this.chunks = new Map();
     this.chunkGroup = new THREE.Group();
     this.scene.add(this.chunkGroup);
+    this.lastChunkIdx = null;
     this.update(0);
   }
 
@@ -357,9 +398,10 @@ export class JungleTerrainManager {
    */
   rebuildAhead(riderZ) {
     clearFutureChunkZones(riderZ);
+    this.lastChunkIdx = null;
     const currentChunkIdx = Math.floor(-riderZ / CHUNK_LEN);
     for (const [idx, group] of this.chunks.entries()) {
-      if (idx > currentChunkIdx + 1) {
+      if (idx >= currentChunkIdx + 2) {
         this.disposeChunk(group);
         this.chunkGroup.remove(group);
         this.chunks.delete(idx);
@@ -370,6 +412,8 @@ export class JungleTerrainManager {
 
   update(riderZ) {
     const currentChunkIdx = Math.floor(-riderZ / CHUNK_LEN);
+    if (this.lastChunkIdx === currentChunkIdx) return;
+    this.lastChunkIdx = currentChunkIdx;
     const minIdx = currentChunkIdx - 2;
     const maxIdx = currentChunkIdx + 6;
 
@@ -381,6 +425,11 @@ export class JungleTerrainManager {
       }
     }
 
+    // Bound zone bookkeeping even during endless rides. Keep one prior
+    // chunk for deck ramp queries. Old chunks are never revisited while racing.
+    for (const idx of chunkZoneMap.keys()) {
+      if (idx > 0 && idx < minIdx - 1) chunkZoneMap.delete(idx);
+    }
     for (let idx = minIdx; idx <= maxIdx; idx++) {
       if (!this.chunks.has(idx)) {
         const chunk = this.buildChunk(idx);
@@ -392,6 +441,7 @@ export class JungleTerrainManager {
 
   disposeChunk(group) {
     group.traverse((obj) => {
+      if (obj.isInstancedMesh) obj.dispose(); // instance matrices; shared geometry/material retained
       if (obj.isMesh && obj.userData.disposeGeo) {
         obj.geometry.dispose();
       }
@@ -405,8 +455,14 @@ export class JungleTerrainManager {
     const zone = getZoneForChunk(chunkIdx);
 
     // 1. High-Resolution Smooth Trail & Canyon Terrain Mesh
-    const segX = 44;
-    const segZ = 28;
+    const segZ = 64;
+    const cross = [];
+    // 0.25 m in rideable road, increasing spacing into the forest without losing wide canyon edges.
+    const inner = 4;
+    for (let i = 0; i < 15; i++) cross.push(-CHUNK_WIDTH / 2 + (CHUNK_WIDTH / 2 - inner) * i / 15);
+    for (let i = -16; i <= 16; i++) cross.push(i * inner / 16);
+    for (let i = 1; i <= 15; i++) cross.push(inner + (CHUNK_WIDTH / 2 - inner) * i / 15);
+    const segX = cross.length - 1;
     const positions = [];
     const colors = [];
     const uvs = [];
@@ -426,8 +482,7 @@ export class JungleTerrainManager {
       const cx = getTrailCenterX(z);
 
       for (let ix = 0; ix <= segX; ix++) {
-        const tx = ix / segX;
-        const localX = (tx - 0.5) * CHUNK_WIDTH;
+        const localX = cross[ix];
         const x = cx + localX;
         const y = getGroundHeight(x, z);
 
@@ -471,7 +526,17 @@ export class JungleTerrainManager {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
-    geo.computeVertexNormals();
+    // Sample the same continuous height function on each side of every edge.
+    // Identical duplicated boundary vertices receive identical normals.
+    const normals = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i], z = positions[i + 2], e = 0.05;
+      const nx = (getGroundHeight(x-e,z) - getGroundHeight(x+e,z))/(2*e);
+      const nz = (getGroundHeight(x,z-e) - getGroundHeight(x,z+e))/(2*e);
+      const n = Math.hypot(nx,1,nz);
+      normals[i] = nx/n; normals[i+1] = 1/n; normals[i+2] = nz/n;
+    }
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
 
     const terrainMesh = new THREE.Mesh(geo, this.assets.terrainMat);
     terrainMesh.receiveShadow = true;
@@ -500,10 +565,8 @@ export class JungleTerrainManager {
         seg.rotation.order = 'YXZ';
         seg.rotation.set(pitch, yaw, 0);
 
-        const plank = new THREE.Mesh(this.assets.plankGeo, this.assets.woodMat);
-        plank.receiveShadow = true;
-        plank.castShadow = true;
-        seg.add(plank);
+        // Deck itself uses a continuous sampled strip below, instead of separate
+        // 1.05m boxes whose centers were 1.23m apart (visible gaps).
 
         // Wooden side curbs
         for (const side of [-1, 1]) {
@@ -528,6 +591,40 @@ export class JungleTerrainManager {
           }
         }
       }
+      const deckP=[], deckUV=[], deckI=[];
+      const rows=128, cols=14, depth=0.12;
+      // Width uses same horizontal-x convention as getTerrainHeight.
+      for (let j=0; j<=rows; j++) {
+        const z=zStart-CHUNK_LEN*j/rows, cx=getTrailCenterX(z);
+        for(let k=0;k<=cols;k++){
+          const x=cx-1.72+3.44*k/cols;
+          deckP.push(x,getTerrainHeight(x,z)+0.003,z);
+          deckUV.push(k/cols,z/1.05);
+        }
+      }
+      for(let j=0;j<rows;j++)for(let k=0;k<cols;k++){
+        const a=j*(cols+1)+k,b=a+1,c=a+(cols+1),d=c+1;
+        deckI.push(a,b,d,a,d,c);
+      }
+      // Side faces have true thickness, with top and bottom shared consistently.
+      for(const k of [0,cols]){
+        const offset=deckP.length/3;
+        for(let j=0;j<=rows;j++){
+          const i=3*(j*(cols+1)+k), x=deckP[i], y=deckP[i+1], z=deckP[i+2];
+          deckP.push(x,y,z,x,y-depth,z); deckUV.push(z,0,z,1);
+        }
+        for(let j=0;j<rows;j++){
+          const a=offset+2*j,b=a+1,c=a+2,d=a+3;
+          if(k===0)deckI.push(a,d,b,a,c,d);else deckI.push(a,b,d,a,d,c);
+        }
+      }
+      const dg=new THREE.BufferGeometry();
+      dg.setAttribute('position',new THREE.Float32BufferAttribute(deckP,3));
+      dg.setAttribute('uv',new THREE.Float32BufferAttribute(deckUV,2));
+      dg.setIndex(deckI); dg.computeVertexNormals();
+      const deck=new THREE.Mesh(dg,this.assets.woodMat);
+      deck.castShadow=deck.receiveShadow=true; deck.userData.disposeGeo=true;
+      group.add(deck);
     }
 
     // B) DIRT BERM & JUMP ZONE (土坡): Flow-trail jump flags + exposed roots + trailside markers!
@@ -687,6 +784,10 @@ export class JungleTerrainManager {
       group.add(vine);
     }
 
+    // For opaque & alpha-tested shared meshes, instance identical geometry/material
+    // with exact original transforms and shadow flags. Transparent beams and
+    // unique objects stay unbatched, preserving blending order.
+    batchChunkMeshes(group);
     return group;
   }
 
